@@ -1,0 +1,5 @@
+{
+  "name": "Naija Social Pro",
+  "description": "A specialized AI content manager for generating engaging Nigerian social media posts in Hausa, Yoruba, Igbo, Pidgin, and English.",
+  "requestFramePermissions": ["microphone"]
+}

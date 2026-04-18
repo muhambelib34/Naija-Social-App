@@ -1,0 +1,119 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId}
+    // Fields:
+    //   - uid: string (required) - The Firebase Auth UID
+    //   - email: string (optional) - User's email
+    //   - phoneNumber: string (optional) - User's phone
+    //   - displayName: string (optional) - User's name
+    //   - photoURL: string (optional) - Profile picture URL
+    //   - createdAt: string (required) - ISO 8601 creation date
+    //   - lastLogin: timestamp (optional) - Last login time
+    //   - role: string (optional) - User role (admin, user)
+    //
+    // Collection: scheduled_posts
+    // Document ID: {postId}
+    // Fields:
+    //   - userId: string (required) - UID of the owner
+    //   - title: string (required) - Post title
+    //   - body: string (required) - Post content
+    //   - hashtags: string (optional) - Post hashtags
+    //   - platforms: list (optional) - Target platforms
+    //   - scheduledAt: string (required) - ISO 8601 scheduled date
+    //   - status: string (required) - ['scheduled', 'published', 'cancelled']
+    //   - createdAt: string (required) - ISO 8601 creation date
+    //   - analytics: map (optional) - {likes, shares, comments, reach}
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && 
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+         (request.auth.token.email == "hammanbello34@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'createdAt']) &&
+             data.uid is string &&
+             data.createdAt is string &&
+             (!('email' in data) || data.email is string) &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() < 100)) &&
+             (!('role' in data) || data.role in ['admin', 'user']);
+    }
+
+    function isValidScheduledPost(data) {
+      return data.keys().hasAll(['userId', 'title', 'body', 'scheduledAt', 'status', 'createdAt']) &&
+             data.userId is string &&
+             data.title is string && data.title.size() < 500 &&
+             data.body is string && data.body.size() < 5000 &&
+             data.scheduledAt is string &&
+             data.status in ['scheduled', 'published', 'cancelled'] &&
+             data.createdAt is string &&
+             (!('platforms' in data) || data.platforms is list) &&
+             (!('analytics' in data) || data.analytics is map);
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    // Connection test document
+    match /test/connection {
+      allow read: if true;
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      
+      allow create: if isOwner(userId) && 
+                    isValidUser(request.resource.data) && 
+                    (!('role' in request.resource.data) || request.resource.data.role == 'user');
+      
+      allow update: if (isOwner(userId) || isAdmin()) && 
+                    isValidUser(request.resource.data) && 
+                    request.resource.data.uid == resource.data.uid &&
+                    request.resource.data.createdAt == resource.data.createdAt &&
+                    (isAdmin() || !('role' in request.resource.data) || request.resource.data.role == resource.data.role);
+      
+      allow delete: if isAdmin();
+    }
+
+    match /scheduled_posts/{postId} {
+      // Use 'resource' for existing data checks
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      
+      allow create: if isAuthenticated() && 
+                    request.resource.data.userId == request.auth.uid && 
+                    isValidScheduledPost(request.resource.data);
+      
+      allow update: if isAuthenticated() && 
+                    (resource.data.userId == request.auth.uid || isAdmin()) && 
+                    isValidScheduledPost(request.resource.data) && 
+                    request.resource.data.userId == resource.data.userId;
+      
+      allow delete: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+  }
+}
